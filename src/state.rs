@@ -27,6 +27,7 @@ pub struct State {
     pub exit_code: Option<i32>,
     pub need_redraw: bool,
     pub no_history: bool,
+    pub password: bool,
 }
 
 // 获取历史记录文件路径
@@ -45,7 +46,7 @@ impl State {
     pub fn new(items: Vec<String>, config: &Config) -> Self {
         let mut pinyin_cache = HashMap::with_capacity(items.len());
         for (idx, item) in items.iter().enumerate() {
-            let has_cjk = item.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+            let has_cjk = item.chars().any(|c| matches!(c as u32, 0x4E00..=0x9FFF | 0x3400..=0x4DBF | 0x20000..=0x2A6DF));
             if has_cjk {
                 pinyin_cache.insert(idx, crate::pinyin::get_pinyin_pair(item));
             }
@@ -89,6 +90,7 @@ impl State {
             exit_code: None,
             need_redraw: true,
             no_history: config.no_history,
+            password: config.password,
         };
         state.update_filter();
         state
@@ -125,6 +127,13 @@ impl State {
     }
 
     pub fn select_current(&mut self, multi_select: bool) {
+        if self.password {
+            self.output = Some(self.query.clone());
+            self.output_indices = Vec::new();
+            self.selected_original_idx = Some(usize::MAX);
+            self.exit_code = Some(0);
+            return;
+        }
         if multi_select && !self.marked_items.is_empty() {
             let mut result: Vec<String> = Vec::new();
             let mut indices = Vec::new();
@@ -160,10 +169,8 @@ impl State {
                         .collect::<Vec<_>>()
                         .join("\n");
 
-                    std::thread::spawn(move || {
-                        if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
-                        let _ = std::fs::write(&path, content);
-                    });
+                    if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
+                    let _ = std::fs::write(&path, content);
                 }
             }
 
@@ -229,7 +236,7 @@ impl State {
                 start_byte_idx = i;
             } else if found_word {
                 // 碰到空格说明单词结束，起始删除位置是空格的下一个字符
-                start_byte_idx = i + 1;
+                start_byte_idx = i + c.len_utf8();
                 break;
             }
         }
@@ -345,11 +352,13 @@ impl State {
     pub fn move_down_by(&mut self, n: usize) {
         if self.filtered_items.is_empty() { return; }
         self.selected_idx = (self.selected_idx + n).min(self.filtered_items.len() - 1);
+        self.selected_col_offset = 0;
         self.adjust_scroll(); self.need_redraw = true;
     }
     pub fn move_up_by(&mut self, n: usize) {
         if self.filtered_items.is_empty() { return; }
         self.selected_idx = self.selected_idx.saturating_sub(n);
+        self.selected_col_offset = 0;
         self.adjust_scroll(); self.need_redraw = true;
     }
 

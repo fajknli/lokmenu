@@ -335,6 +335,10 @@ fn run_dp(
                 best_nc = dp_prev[ti - 2];
                 best_nc_idx = ti - 2;
             }
+            if ti >= 1 && is_wall(t_chars[ti - 1]) {
+                best_nc = i32::MIN;
+                best_nc_idx = usize::MAX;
+            }
             if is_wall(t_chars[ti]) { continue; }
             if !t_chars[ti].eq_ignore_ascii_case(&q_chars[qi]) { continue; }
 
@@ -398,3 +402,30 @@ fn init_ends(data: &PinyinData) -> Vec<bool> { data.init_is_char_end.clone() }
 fn full_chars(data: &PinyinData) -> Vec<char> { data.full.chars().collect() }
 fn full_map_vec(data: &PinyinData) -> Vec<usize> { data.full_map.clone() }
 fn full_ends(data: &PinyinData) -> Vec<bool> { data.full_is_char_end.clone() }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn dp(t: &str, q: &str, ends: &[bool]) -> Option<(i32, Vec<usize>)> {
+        let tc: Vec<char> = t.chars().collect();
+        let qc: Vec<char> = q.chars().collect();
+        let (mut a, mut b, mut p, mut bp, mut bc) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        run_dp(&tc, &qc, Some(ends), false, &mut a, &mut b, &mut p, &mut bp, &mut bc)
+    }
+    const XH: &[bool] = &[false,false,false,true,false,false,false,false,true]; // xing|hang
+    const ZW: &[bool] = &[false,false,false,false,true,false,false,false,true]; // zhong|wen
+    #[test] fn wall_blocks_gap2() {
+        assert!(dp("xing\u{1}hang", "xag", XH).is_none());
+        assert!(dp("zhong\u{1}wen", "ze", ZW).is_none());
+    }
+    #[test] fn wall_blocks_gap1() {
+        assert!(dp("xing\u{1}hang", "xhg", XH).is_none());
+        assert!(dp("zhong\u{1}wen", "zw", ZW).is_none());
+    }
+    #[test] fn legal_pinyin_survives() {
+        assert!(dp("xing\u{1}hang", "xing", XH).is_some());
+        assert!(dp("xing\u{1}hang", "hang", XH).is_some());
+        assert!(dp("xing\u{1}hang", "xg", XH).is_some());
+    }
+}

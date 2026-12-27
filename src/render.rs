@@ -274,12 +274,18 @@ impl Renderer {
             .and_then(|hl: &HashSet<usize>| hl.iter().min().copied());
         state.update_selected_col_offset(visible_w, char_w, min_hl);
 
-        // ---- prompt 行：画字之前先算光标几何 + 水平滚动，画字/画光标共用当帧值 ----
+        // ---- prompt 行：画字之前先算光标几何 + 水平滚动 ----
+        // prefix 钉死：只有输入区（prefix 之后）参与水平滚动
         let cursor_w = (2.0 * scale).round() as i32;
+        let right_inset = cursor_w + 2;                 // 滚到末尾时的右内边距 ≈ 4px
         let mut cursor_x = left_padding;
+        let mut prompt_input_left = left_padding;       // 输入区左界 = prefix 右缘
+        let mut prompt_content_w = left_padding;        // 整行右缘绝对 x（单重取整）
         let mut prompt_scroll = state.input_scroll;
         if let Some(prompt_run) = runs.get(prompt_idx) {
-            let last_glyph = prompt_run.glyphs.last();
+            prompt_input_left = estimate_prefix_pixel_width(
+                prompt_prefix_len, left_padding, prompt_run, scale,
+            );
 
             let cursor_char_pos = state.cursor_pos.min(display_query.chars().count());
             let cursor_byte_offset = display_query.char_indices()
@@ -290,35 +296,31 @@ impl Renderer {
             let is_at_end = cursor_char_pos >= display_query.chars().count();
 
             if is_at_end {
-                if let Some(last) = last_glyph {
-                    let phys = last.physical((0.0, prompt_run.line_y), scale);
-                    cursor_x = phys.x + (last.w * scale).round() as i32 + left_padding;
+                if let Some(last) = prompt_run.glyphs.last() {
+                    // 单重取整：(x+w)*scale 一次 round，消除双重取整的 ±1 抖动
+                    cursor_x = ((last.x + last.w) * scale).round() as i32 + left_padding;
                 }
             } else {
                 for glyph in prompt_run.glyphs.iter() {
                     if glyph.end > target_byte_pos {
-                        let phys = glyph.physical((0.0, prompt_run.line_y), scale);
-                        cursor_x = phys.x + left_padding;
+                        cursor_x = (glyph.x * scale).round() as i32 + left_padding;
                         break;
                     }
                 }
             }
 
-            // 内容总宽 = 末字形右缘（含 prompt 前缀），与视口同以窗口左缘为 0 点
-            let content_w = if let Some(last) = last_glyph {
-                let phys = last.physical((0.0, prompt_run.line_y), scale);
-                phys.x + (last.w * scale).round() as i32 + left_padding
+            prompt_content_w = if let Some(last) = prompt_run.glyphs.last() {
+                ((last.x + last.w) * scale).round() as i32 + left_padding
             } else {
                 left_padding
             };
 
-            let margin = char_w; // ≈ hscroll-margin，想更宽就 2 * char_w
-            let max_scroll = (content_w + 1 - (width - left_padding)).max(0);
-            // preedit 期间锚定行尾，保证组合串可见；否则锚定 point
-            let anchor_x = if state.preedit.is_empty() { cursor_x } else { content_w };
+            let margin = char_w;
+            let max_scroll = (prompt_content_w - (width - right_inset)).max(0);
+            let anchor_x = if state.preedit.is_empty() { cursor_x } else { prompt_content_w };
             prompt_scroll = State::anchored_scroll(
                 state.input_scroll, anchor_x, cursor_w,
-                left_padding + margin, width - left_padding - margin, max_scroll,
+                prompt_input_left + margin, width - right_inset - margin, max_scroll,
             );
         }
         state.set_input_scroll(prompt_scroll);
@@ -369,13 +371,15 @@ impl Renderer {
                 let physical = glyph.physical((0.0, run.line_y), scale);
                 if let Some(image) = self.swash_cache.get_image(&mut self.font_system, physical.cache_key) {
                     let placement = image.placement;
-                    let scroll = if i == prompt_idx {
+                    let is_prompt_input = i == prompt_idx && glyph.start >= line_info.prefix_byte_len;
+                    let scroll = if is_prompt_input {
                         state.input_scroll
                     } else if line_info.is_selected {
                         state.selected_col_offset
                     } else {
                         0
                     };
+                    let clip_left = if is_prompt_input { prompt_input_left } else { 0 };
                     let px = physical.x + placement.left + left_padding - scroll;
                     let py = physical.y - placement.top + text_y_offset;
 
@@ -407,7 +411,7 @@ impl Renderer {
                                 for xx in 0..placement.width as i32 {
                                     let target_x = px + xx;
                                     let target_y = py + yy;
-                                    if target_x >= 0 && target_x < width && target_y >= 0 && target_y < height {
+                                    if target_x >= clip_left && target_x < width && target_y >= 0 && target_y < height {
                                         let buf_idx = (target_y * stride + target_x * 4) as usize;
                                         let img_idx = yy as usize * placement.width as usize + xx as usize;
                                         if img_idx < image.data.len() {
@@ -425,7 +429,7 @@ impl Renderer {
                                 for xx in 0..placement.width as i32 {
                                     let target_x = px + xx;
                                     let target_y = py + yy;
-                                    if target_x >= 0 && target_x < width && target_y >= 0 && target_y < height {
+                                    if target_x >= clip_left && target_x < width && target_y >= 0 && target_y < height {
                                         let buf_idx = (target_y * stride + target_x * 4) as usize;
                                         let img_idx = (yy as usize * placement.width as usize + xx as usize) * 4;
                                         if img_idx + 3 < image.data.len() {
@@ -446,7 +450,7 @@ impl Renderer {
                                 for xx in 0..placement.width as i32 {
                                     let target_x = px + xx;
                                     let target_y = py + yy;
-                                    if target_x >= 0 && target_x < width && target_y >= 0 && target_y < height {
+                                    if target_x >= clip_left && target_x < width && target_y >= 0 && target_y < height {
                                         let buf_idx = (target_y * stride + target_x * 4) as usize;
                                         let img_idx = (yy as usize * placement.width as usize + xx as usize) * 3;
                                         if img_idx + 2 < image.data.len() {
@@ -472,7 +476,7 @@ impl Renderer {
                 let (cr, cg, cb) = (pfg_r, pfg_g, pfg_b);
 
                 let mut drawn_x = cursor_x - state.input_scroll;
-                if drawn_x < left_padding { drawn_x = left_padding; }
+                if drawn_x < prompt_input_left { drawn_x = prompt_input_left; }
                 if drawn_x > width - cursor_w { drawn_x = width - cursor_w; }
                 fill_rect(pixels, stride, width, height, drawn_x, cursor_y, cursor_w, cursor_h, cr, cg, cb, 255);
                 return Some((drawn_x, cursor_y));
@@ -485,12 +489,8 @@ impl Renderer {
                 let y_top = prompt_run.line_top.floor() as i32;
                 let cursor_h = (base_line_h * 0.95).round() as i32;
                 let cursor_y = y_top + ((actual_rect_h - cursor_h) / 2).max(0);
-                let content_w = if let Some(last) = prompt_run.glyphs.last() {
-                    let phys = last.physical((0.0, prompt_run.line_y), scale);
-                    phys.x + (last.w * scale).round() as i32 + left_padding
-                } else { left_padding };
-                let mut x = content_w - state.input_scroll;
-                if x < left_padding { x = left_padding; }
+                let mut x = prompt_content_w - state.input_scroll;
+                if x < prompt_input_left { x = prompt_input_left; }
                 if x > width - 2 { x = width - 2; }
                 return Some((x, cursor_y));
             }
@@ -571,8 +571,7 @@ fn estimate_prefix_pixel_width(
         }
     }
     if let Some(last) = run.glyphs.last() {
-        let phys = last.physical((0.0, run.line_y), scale);
-        phys.x + (last.w * scale).round() as i32 + left_padding
+        ((last.x + last.w) * scale).round() as i32 + left_padding
     } else {
         left_padding
     }

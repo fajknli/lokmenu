@@ -354,12 +354,18 @@ impl Renderer {
                 if lines[i].is_selected {
                     fill_rect(pixels, stride, width, height, 0, y_top, width, actual_rect_h, sbg_r, sbg_g, sbg_b, sbg_a);
                 }
+                let line_width = (3.0 * scale).round() as i32;
                 if lines[i].is_marked {
-                    let line_width = (3.0 * scale).round() as i32;
+                    // 已确认(标记) → 红
                     fill_rect(pixels, stride, width, height, 0, y_top, line_width, actual_rect_h, hfg_r, hfg_g, hfg_b, 255);
                 } else if lines[i].is_selected {
-                    let line_width = (3.0 * scale).round() as i32;
-                    fill_rect(pixels, stride, width, height, 0, y_top, line_width, actual_rect_h, sfg_r, sfg_g, sfg_b, 255);
+                    if config.multi_select || config.no_confirm {
+                        // 多选/no-confirm：光标≠确认 → 灰
+                        fill_rect(pixels, stride, width, height, 0, y_top, line_width, actual_rect_h, sfg_r, sfg_g, sfg_b, 255);
+                    } else {
+                        // 单选默认：光标=确认 → 红
+                        fill_rect(pixels, stride, width, height, 0, y_top, line_width, actual_rect_h, hfg_r, hfg_g, hfg_b, 255);
+                    }
                 }
             }
         }

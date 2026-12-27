@@ -96,6 +96,10 @@ struct Cli {
     /// 禁用历史记录功能 (不读取/不写入缓存文件)
     #[arg(long = "no-history", default_value_t = false)]
     no_history: bool,
+
+    /// Enter 不自动确认高亮项：无标记/锁定时输出 query 原文 (单选下 Tab 锁定当前项)
+    #[arg(long = "no-confirm", default_value_t = false)]
+    no_confirm: bool,
 }
 
 fn parse_color(s: &str) -> u32 {
@@ -174,6 +178,7 @@ fn main() {
         password: cli.password,
         anchor: cli.anchor,
         no_history: cli.no_history,
+        no_confirm: cli.no_confirm,
     };
 
     match wayland::run(items, config) {

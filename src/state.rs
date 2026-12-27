@@ -27,6 +27,7 @@ pub struct State {
     pub exit_code: Option<i32>,
     pub need_redraw: bool,
     pub no_history: bool,
+    pub no_confirm: bool,
     pub password: bool,
 }
 
@@ -90,6 +91,7 @@ impl State {
             exit_code: None,
             need_redraw: true,
             no_history: config.no_history,
+            no_confirm: config.no_confirm,
             password: config.password,
         };
         state.update_filter();
@@ -134,7 +136,7 @@ impl State {
             self.exit_code = Some(0);
             return;
         }
-        if multi_select && !self.marked_items.is_empty() {
+        if (multi_select || self.no_confirm) && !self.marked_items.is_empty() {
             let mut result: Vec<String> = Vec::new();
             let mut indices = Vec::new();
             for (idx, item) in self.items.iter().enumerate() {
@@ -146,6 +148,24 @@ impl State {
             let sep = if self.null_sep { "\0" } else { "\n" };
             self.output = Some(result.join(sep));
             self.output_indices = indices;
+            self.selected_original_idx = Some(usize::MAX);
+            self.exit_code = Some(0);
+            return;
+        }
+
+        // no-confirm：无标记/锁定 → 输出 query 原文
+        if self.no_confirm {
+            self.output = Some(self.query.clone());
+            self.output_indices = Vec::new();
+            self.selected_original_idx = Some(usize::MAX);
+            self.exit_code = Some(0);
+            return;
+        }
+
+        // multi-select：无标记 → 输出 query（只认 marks，不兜底光标行）
+        if multi_select {
+            self.output = Some(self.query.clone());
+            self.output_indices = Vec::new();
             self.selected_original_idx = Some(usize::MAX);
             self.exit_code = Some(0);
             return;
@@ -365,6 +385,19 @@ impl State {
     pub fn toggle_mark(&mut self) {
         if let Some(&idx) = self.filtered_items.get(self.selected_idx) {
             if !self.marked_items.insert(idx) { self.marked_items.remove(&idx); }
+            self.need_redraw = true;
+        }
+    }
+
+    /// 单选确认：锁定当前高亮项（复用 marks，保证 ≤1）；已锁定当前则解除
+    pub fn confirm_single(&mut self) {
+        if let Some(&idx) = self.filtered_items.get(self.selected_idx) {
+            if self.marked_items.contains(&idx) {
+                self.marked_items.remove(&idx);
+            } else {
+                self.marked_items.clear();
+                self.marked_items.insert(idx);
+            }
             self.need_redraw = true;
         }
     }

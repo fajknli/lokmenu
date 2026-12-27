@@ -44,6 +44,7 @@ pub struct Config {
     pub password: bool,
     pub anchor: WindowAnchor,
     pub no_history: bool,
+    pub no_confirm: bool,
 }
 
 impl Default for Config {
@@ -69,6 +70,7 @@ impl Default for Config {
             password: false,
             anchor: WindowAnchor::Top,
             no_history: false,
+            no_confirm: false,
         }
     }
 }

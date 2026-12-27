@@ -37,26 +37,28 @@ cargo build --release
 
 | 选项 | 说明 | 默认值 |
 |--------|------|--------|
-| `-p, --prompt <TEXT>` | 提示符前缀文本 | 空 |
+| `-p, --prompt "<TEXT>"` | 提示符前缀文本 | 空 |
 | `-i, --output-index` | 输出选中项的序号而非内容 | 关闭 |
 | `-n, --lines <N>` | 可见行数 (0 = 自适应, 最大 20) | 0 |
 | `-W, --width <PX>` | 窗口宽度 (0 = 铺满屏幕) | 0 |
 | `-s, --font-size <SIZE>` | 字体大小 | 14.0 |
-| `-f, --font <NAME>` | 字体名称 | 系统默认 |
+| `-f, --font "<NAME>"` | 字体名称 | 系统默认 |
 | `-m, --multi-select` | 启用多选模式 | 关闭 |
 | `-0, --null` | 多选结果以 NUL 分隔 | 关闭 |
 | `-P, --password` | 密码模式 (隐藏输入，不显示列表) | 关闭 |
 | `--no-history` | 禁用历史记录功能 (不读取/不写入缓存文件) | 关闭 |
 | `--anchor <POS>` | 窗口位置: `top`, `top-left`, `top-center`, `top-right`, `bottom`, `bottom-left`, `bottom-center`, `bottom-right` | `top` |
-| `-b, --bg <HEX>` | 背景颜色 | `#141522` |
-| `--fg <HEX>` | 普通文字颜色 | `#D4DCF2` |
-| `--sbg <HEX>` | 选中项背景颜色 | `#242838` |
-| `--sfg <HEX>` | 选中项文字颜色 | `#D4DCF2` |
-| `--hfg <HEX>` | 匹配字符高亮颜色 | `#C93B3B` |
-| `--prompt-bg <HEX>` | 输入框背景颜色 | `#1B1D2B` |
-| `--prompt-fg <HEX>` | 输入框文字颜色 | `#D4DCF2` |
-| `--prefix-fg <HEX>` | 提示符前缀文字颜色 | `#D4DCF2` |
-| `--prefix-bg <HEX>` | 提示符前缀背景颜色 | `#1B1D2B` |
+| `-b, --bg "<HEX>"` | 背景颜色 | `#141522` |
+| `--fg "<HEX>"` | 普通文字颜色 | `#D4DCF2` |
+| `--sbg "<HEX>"` | 选中项背景颜色 | `#242838` |
+| `--sfg "<HEX>"` | 选中项文字颜色 | `#D4DCF2` |
+| `--hfg "<HEX>"` | 匹配字符高亮颜色 | `#C93B3B` |
+| `--prompt-bg "<HEX>"` | 输入框背景颜色 | `#1B1D2B` |
+| `--prompt-fg "<HEX>"` | 输入框文字颜色 | `#D4DCF2` |
+| `--prefix-fg "<HEX>"` | 提示符前缀文字颜色 | `#D4DCF2` |
+| `--prefix-bg "<HEX>"` | 提示符前缀背景颜色 | `#1B1D2B` |
+
+attention: "<foo>" some flag's value need ".
 
 ## 键位绑定
 

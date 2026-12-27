@@ -592,6 +592,8 @@ impl Dispatch<WlKeyboard, ()> for App {
                         15 => {
                             if state.config.multi_select {
                                 state.state.toggle_mark();
+                            } else if state.config.no_confirm {
+                                state.state.confirm_single();
                             }
                             return;
                         }

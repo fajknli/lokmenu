@@ -16,6 +16,8 @@ pub struct State {
     pub highlights: Vec<HashSet<usize>>,
     pub selected_idx: usize,
     pub scroll_offset: usize,
+    pub input_scroll: i32,        // 输入行视口左边界（像素）
+    pub selected_col_offset: i32, // 选中结果行的水平偏移（像素）
     pub visible_lines: u32,
     pub marked_items: HashSet<usize>,
     pub null_sep: bool,
@@ -76,6 +78,8 @@ impl State {
             highlights: Vec::new(),
             selected_idx: 0,
             scroll_offset: 0,
+            input_scroll: 0,
+            selected_col_offset: 0,
             visible_lines: config.lines,
             marked_items: HashSet::new(),
             null_sep: config.null,
@@ -333,10 +337,10 @@ impl State {
 
     // --- 列表移动方法 ---
     pub fn move_up(&mut self) {
-        if self.selected_idx > 0 { self.selected_idx -= 1; self.adjust_scroll(); self.need_redraw = true; }
+        if self.selected_idx > 0 { self.selected_idx -= 1; self.selected_col_offset = 0; self.adjust_scroll(); self.need_redraw = true; }
     }
     pub fn move_down(&mut self) {
-        if self.selected_idx + 1 < self.filtered_items.len() { self.selected_idx += 1; self.adjust_scroll(); self.need_redraw = true; }
+        if self.selected_idx + 1 < self.filtered_items.len() { self.selected_idx += 1; self.selected_col_offset = 0; self.adjust_scroll(); self.need_redraw = true; }
     }
     pub fn move_down_by(&mut self, n: usize) {
         if self.filtered_items.is_empty() { return; }
@@ -363,7 +367,82 @@ impl State {
         else if self.selected_idx >= self.scroll_offset + visible { self.scroll_offset = self.selected_idx - visible + 1; }
     }
 
+    pub fn set_input_scroll(&mut self, v: i32) {
+        if v >= 0 { self.input_scroll = v; }
+    }
+
+    /// Emacs 式水平滚动：point 留在 [view_l, view_r] 内，越界才最小移动；
+    /// 结果夹在 [0, max_scroll]。纯函数，便于单测/变异检验。
+    pub fn anchored_scroll(
+        prev: i32, anchor_x: i32, cursor_w: i32,
+        view_l: i32, view_r: i32, max_scroll: i32,
+    ) -> i32 {
+        let mut s = prev;
+        if anchor_x + cursor_w - s > view_r { s = anchor_x + cursor_w - view_r; }
+        if anchor_x - s < view_l { s = anchor_x - view_l; }
+        s.clamp(0, max_scroll)
+    }
+
+    // 滚动只看文本总宽度：没填满 → 不滚（scroll=0，文本完全不动）；
+    // 填满后 → 锁在 content_w + 1 - visible_w，光标钉在右端。
+    pub fn update_input_scroll(&mut self, content_w: i32, visible_w: i32) {
+        let max_scroll = (content_w + 1 - visible_w).max(0);
+        if self.input_scroll > max_scroll { self.input_scroll = max_scroll; }
+        if self.input_scroll < 0 { self.input_scroll = 0; }
+    }
+    // 选中结果行：把首个高亮字符滚进视口；无高亮则归零
+    pub fn update_selected_col_offset(&mut self, visible_w: i32, char_w: i32, min_hl_char: Option<usize>) {
+        let cw = char_w.max(1);
+        match min_hl_char {
+            Some(ch) => {
+                let hl_px = ch as i32 * cw;
+                let margin = cw * 2;
+                if hl_px < self.selected_col_offset + margin
+                    || hl_px > self.selected_col_offset + visible_w - margin
+                {
+                    self.selected_col_offset = (hl_px - margin).max(0);
+                }
+            }
+            None => self.selected_col_offset = 0,
+        }
+    }
+
     pub fn cancel(&mut self) {
         self.exit_code = Some(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::State;
+    const VL: i32 = 17; const VR: i32 = 783; const CW: i32 = 2;
+    fn cw(n: i32) -> i32 { 8 + n * 9 }
+    fn maxs(n: i32) -> i32 { (cw(n) + 1 - 792).max(0) }
+
+    #[test]
+    fn typing_at_end_pins_to_max() {
+        assert_eq!(State::anchored_scroll(0, cw(100), CW, VL, VR, maxs(100)), 117);
+    }
+    #[test]
+    fn in_view_motion_does_not_scroll() {
+        let s0 = maxs(100);
+        assert_eq!(State::anchored_scroll(s0, cw(100) - 45, CW, VL, VR, maxs(100)), s0);
+    }
+    #[test]
+    fn left_edge_scrolls_minimally() {
+        let s0 = maxs(100);
+        let s1 = State::anchored_scroll(s0, s0 + VL - 9, CW, VL, VR, maxs(100));
+        assert_eq!(s0 - s1, 9); // 恰好一格
+    }
+    #[test]
+    fn home_zero_end_max() {
+        assert_eq!(State::anchored_scroll(maxs(100), 8, CW, VL, VR, maxs(100)), 0);
+        assert_eq!(State::anchored_scroll(0, cw(100), CW, VL, VR, maxs(100)), maxs(100));
+    }
+    #[test]
+    fn backspace_pulls_text_right() {
+        let s1 = State::anchored_scroll(maxs(100), cw(99), CW, VL, VR, maxs(99));
+        assert_eq!(s1, maxs(99));
+        assert!(s1 < maxs(100));
     }
 }

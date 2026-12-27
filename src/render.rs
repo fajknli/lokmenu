@@ -210,7 +210,8 @@ impl Renderer {
         let prompt_idx: usize;
 
         if is_bottom {
-            let padding = config.lines.saturating_sub(list_lines.len() as u32) as usize;
+            let visible_count = if config.password { 0 } else { (config.lines as usize).min(state.items.len()) };
+            let padding = visible_count.saturating_sub(list_lines.len());
             for _ in 0..padding {
                 lines.push(LineInfo {
                     text: String::new(),

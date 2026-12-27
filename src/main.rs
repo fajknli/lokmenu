@@ -100,6 +100,7 @@ struct Cli {
 
 fn parse_color(s: &str) -> u32 {
     let hex = s.trim_start_matches('#');
+    if !hex.is_ascii() { return 0xFF111111; }
     let (r, g, b, a) = if hex.len() == 6 {
         (
             u8::from_str_radix(&hex[0..2], 16).unwrap_or(0x11),
@@ -133,7 +134,9 @@ fn main() {
     // 如果 stdin 不是终端（说明有管道数据传过来），则读取数据
     // 如果是终端（直接运行程序），则跳过读取，避免阻塞卡死
     if !io::stdin().is_terminal() {
-        io::stdin().read_to_string(&mut input).unwrap();
+        let mut buf = Vec::new();
+        let _ = io::stdin().take(64 * 1024 * 1024).read_to_end(&mut buf);
+        input = String::from_utf8_lossy(&buf).into_owned();
     }
 
     // 鲁棒性修复：限制最大读取条目数，防止 OOM
@@ -184,7 +187,9 @@ fn main() {
                 }
             } else {
                 print!("{}", text);
-                if !text.ends_with('\n') && !text.ends_with('\0') {
+                if cli.null {
+                    if !text.ends_with('\0') { print!("\0"); }
+                } else if !text.ends_with('\n') {
                     println!();
                 }
             }
@@ -194,7 +199,7 @@ fn main() {
             std::process::exit(1); // 用户取消
         }
         Err(e) => {
-            eprintln!("lok: 无法连接 Wayland 显示服务器。 {:?}", e);
+            eprintln!("lok: {}", e);
             std::process::exit(3);
         }
     }

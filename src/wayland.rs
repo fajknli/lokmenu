@@ -178,7 +178,7 @@ pub fn run(items: Vec<String>, config: Config) -> io::Result<Option<(Vec<usize>,
     let base_phys_line_h = app.renderer
         .measure_line_height(phys_font_size, &app.config.font);
     let phys_line_h = (base_phys_line_h * 1.15).ceil() as u32;
-    let visible_count = if app.config.password { 0 } else { (app.config.lines as usize).min(app.state.items.len()) };
+    let visible_count = if app.config.password { 0 } else if app.state.items.is_empty() { 1 } else { (app.config.lines as usize).min(app.state.items.len()) };
     let total_rows = (visible_count + 1) as u32;
     let phys_height = total_rows * phys_line_h;
     let height = (phys_height as f32 / scale).ceil() as u32;
@@ -305,23 +305,29 @@ pub fn run(items: Vec<String>, config: Config) -> io::Result<Option<(Vec<usize>,
     }
 }
 
+fn release_buffer(slot: &mut Option<BufferSlot>) {
+    if let Some(s) = slot.take() {
+        s.buffer.destroy();
+    }
+}
+
 fn create_shm_buffer(app: &mut App, qh: &QueueHandle<App>, width: i32, height: i32, idx: usize) -> bool {
     let stride = width * 4;
     let size = (stride * height) as usize;
 
     let name = CString::new("lok-shm").unwrap();
     let fd = unsafe { libc::syscall(libc::SYS_memfd_create, name.as_ptr(), 0) };
-    if fd == -1 { return false; }
+    if fd == -1 { eprintln!("lok: memfd_create failed"); return false; }
     let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
 
     if unsafe { libc::ftruncate(fd.as_raw_fd(), size as i64) } == -1 {
-        return false;
+        eprintln!("lok: ftruncate failed"); return false;
     }
 
     let ptr = unsafe {
         libc::mmap(std::ptr::null_mut(), size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, fd.as_raw_fd(), 0) as *mut u8
     };
-    if ptr == libc::MAP_FAILED as *mut u8 { return false; }
+    if ptr == libc::MAP_FAILED as *mut u8 { eprintln!("lok: mmap failed"); return false; }
 
     let shm = ShmBuffer { ptr, size, _fd: fd };
 
@@ -360,7 +366,7 @@ impl Dispatch<WlSurface, ()> for App {
                 state.height = ((state.logical_height as f32 * scale_f).round() as i32).max(1);
                 // 销毁旧 buffer，下轮循环会自动重建
                 for i in 0..2 {
-                    state.buffers[i] = None;
+                    release_buffer(&mut state.buffers[i]);
                 }
                 state.state.need_redraw = true;
             }
@@ -429,7 +435,7 @@ impl Dispatch<WpFractionalScaleV1, ()> for App {
                 state.width = ((state.logical_width as f32 * scale_f).round() as i32).max(1);
                 state.height = ((state.logical_height as f32 * scale_f).round() as i32).max(1);
                 for i in 0..2 {
-                    state.buffers[i] = None;
+                    release_buffer(&mut state.buffers[i]);
                 }
                 state.state.need_redraw = true;
             }
@@ -459,7 +465,7 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for App {
                 let base_phys_line_h = state.renderer
                     .measure_line_height(phys_font_size, &state.config.font);
                 let phys_line_h = (base_phys_line_h * 1.15).ceil() as i32;
-                let visible_count = if state.config.password { 0 } else { (state.config.lines as usize).min(state.state.items.len()) };
+                let visible_count = if state.config.password { 0 } else if state.state.items.is_empty() { 1 } else { (state.config.lines as usize).min(state.state.items.len()) };
                 let line_count = (visible_count + 1) as i32;
                 let phys_h = line_count * phys_line_h;
                 let log_h = (phys_h as f32 / scale).ceil() as i32;
@@ -475,7 +481,7 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for App {
 
                 for i in 0..2 {
                     if state.buffers[i].as_ref().map_or(true, |s| s.width != state.width || s.height != state.height) {
-                        state.buffers[i] = None;
+                        release_buffer(&mut state.buffers[i]);
                         create_shm_buffer(state, _qh, state.width, state.height, i);
                     }
                 }

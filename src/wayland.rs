@@ -270,7 +270,7 @@ pub fn run(items: Vec<String>, config: Config) -> io::Result<Option<(Vec<usize>,
                 if let Some(idx) = slot_idx {
                     if let Some(slot) = app.buffers[idx].as_mut() {
                         let pixels = unsafe { std::slice::from_raw_parts_mut(slot.shm.ptr, slot.shm.size) };
-                        if let Some((cx, cy)) = app.renderer.draw_frame(pixels, w, h, scale, &app.state, &app.config) {
+                        if let Some((cx, cy)) = app.renderer.draw_frame(pixels, w, h, scale, &mut app.state, &app.config) {
                             app.cursor_x = cx;
                             app.cursor_y = cy;
                         }
@@ -482,7 +482,7 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for App {
 
                 if let Some(slot) = state.buffers[0].as_mut() {
                     let pixels = unsafe { std::slice::from_raw_parts_mut(slot.shm.ptr, slot.shm.size) };
-                    if let Some((cx, cy)) = state.renderer.draw_frame(pixels, state.width, state.height, scale, &state.state, &state.config) {
+                    if let Some((cx, cy)) = state.renderer.draw_frame(pixels, state.width, state.height, scale, &mut state.state, &state.config) {
                         state.cursor_x = cx;
                         state.cursor_y = cy;
                     }

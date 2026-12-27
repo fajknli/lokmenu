@@ -113,9 +113,14 @@ impl Renderer {
         line_h
     }
 
-    pub fn draw_frame(&mut self, pixels: &mut [u8], width: i32, height: i32, scale: f32, state: &State, config: &Config) -> Option<(i32, i32)> {
+    pub fn draw_frame(&mut self, pixels: &mut [u8], width: i32, height: i32, scale: f32, state: &mut State, config: &Config) -> Option<(i32, i32)> {
         let stride = width * 4;
         let font_size = config.font_size * scale;
+
+        // 用真实窗口宽度与实测字宽校正输入行/选中行的水平滚动
+        let char_w = (font_size * 0.65).round().max(1.0) as i32;
+        let left_padding = (8.0 * scale).round() as i32;
+        let visible_w = (width - left_padding * 2).max(char_w);
 
         // 测量实际行高
         let base_line_h = self.measure_line_height(font_size, &config.font);
@@ -175,7 +180,11 @@ impl Renderer {
                     let orig_idx = state.filtered_items[i];
                     let item_str = &state.items[orig_idx];
 
-                    let display_item: String = if item_str.chars().count() > max_chars {
+                    let is_selected = i == state.selected_idx;
+                    // 选中项不截断（靠水平偏移平移看全），非选中项保留 ... 截断
+                    let display_item: String = if is_selected {
+                        item_str.clone()
+                    } else if item_str.chars().count() > max_chars {
                         let mut s: String = item_str.chars().take(max_chars).collect();
                         s.push_str("...");
                         s
@@ -183,7 +192,6 @@ impl Renderer {
                         item_str.clone()
                     };
 
-                    let is_selected = i == state.selected_idx;
                     let is_marked = state.marked_items.contains(&orig_idx);
                     let highlights = state.highlights.get(i).cloned().unwrap_or_default();
 
@@ -261,6 +269,60 @@ impl Renderer {
 
         let runs: Vec<_> = self.buffer.layout_runs().collect();
 
+        // 选中项：取首个高亮字符，滚进视口
+        let min_hl: Option<usize> = state.highlights.get(state.selected_idx)
+            .and_then(|hl: &HashSet<usize>| hl.iter().min().copied());
+        state.update_selected_col_offset(visible_w, char_w, min_hl);
+
+        // ---- prompt 行：画字之前先算光标几何 + 水平滚动，画字/画光标共用当帧值 ----
+        let cursor_w = (2.0 * scale).round() as i32;
+        let mut cursor_x = left_padding;
+        let mut prompt_scroll = state.input_scroll;
+        if let Some(prompt_run) = runs.get(prompt_idx) {
+            let last_glyph = prompt_run.glyphs.last();
+
+            let cursor_char_pos = state.cursor_pos.min(display_query.chars().count());
+            let cursor_byte_offset = display_query.char_indices()
+                .nth(cursor_char_pos)
+                .map(|(b, _)| b)
+                .unwrap_or_else(|| display_query.len());
+            let target_byte_pos = prompt_prefix_len + cursor_byte_offset;
+            let is_at_end = cursor_char_pos >= display_query.chars().count();
+
+            if is_at_end {
+                if let Some(last) = last_glyph {
+                    let phys = last.physical((0.0, prompt_run.line_y), scale);
+                    cursor_x = phys.x + (last.w * scale).round() as i32 + left_padding;
+                }
+            } else {
+                for glyph in prompt_run.glyphs.iter() {
+                    if glyph.end > target_byte_pos {
+                        let phys = glyph.physical((0.0, prompt_run.line_y), scale);
+                        cursor_x = phys.x + left_padding;
+                        break;
+                    }
+                }
+            }
+
+            // 内容总宽 = 末字形右缘（含 prompt 前缀），与视口同以窗口左缘为 0 点
+            let content_w = if let Some(last) = last_glyph {
+                let phys = last.physical((0.0, prompt_run.line_y), scale);
+                phys.x + (last.w * scale).round() as i32 + left_padding
+            } else {
+                left_padding
+            };
+
+            let margin = char_w; // ≈ hscroll-margin，想更宽就 2 * char_w
+            let max_scroll = (content_w + 1 - (width - left_padding)).max(0);
+            // preedit 期间锚定行尾，保证组合串可见；否则锚定 point
+            let anchor_x = if state.preedit.is_empty() { cursor_x } else { content_w };
+            prompt_scroll = State::anchored_scroll(
+                state.input_scroll, anchor_x, cursor_w,
+                left_padding + margin, width - left_padding - margin, max_scroll,
+            );
+        }
+        state.set_input_scroll(prompt_scroll);
+
         let actual_rect_h = line_h.ceil() as i32;
         // 抗锯齿对齐优化基于实际渲染矩形高度进行精确居中，消除小数截断导致的发虚
         let text_y_offset = ((actual_rect_h as f32 - base_line_h) / 2.0).round() as i32;
@@ -307,8 +369,14 @@ impl Renderer {
                 let physical = glyph.physical((0.0, run.line_y), scale);
                 if let Some(image) = self.swash_cache.get_image(&mut self.font_system, physical.cache_key) {
                     let placement = image.placement;
-                    let left_padding = (8.0 * scale).round() as i32;
-                    let px = physical.x + placement.left + left_padding;
+                    let scroll = if i == prompt_idx {
+                        state.input_scroll
+                    } else if line_info.is_selected {
+                        state.selected_col_offset
+                    } else {
+                        0
+                    };
+                    let px = physical.x + placement.left + left_padding - scroll;
                     let py = physical.y - placement.top + text_y_offset;
 
                     let char_idx = line_info.text.get(..glyph.start)
@@ -395,57 +463,23 @@ impl Renderer {
                 }
             }
         }
-        // 在 prompt 行基于 cursor_pos 画竖线
+        // 在 prompt 行画光标竖线（cursor_x / cursor_w / scroll 已在画字前算好）
         if state.preedit.is_empty() {
             if let Some(prompt_run) = runs.get(prompt_idx) {
-                let left_padding = (8.0 * scale).round() as i32;
                 let y_top = prompt_run.line_top.floor() as i32;
-                let cursor_w = (2.0 * scale).round() as i32;
-
                 let cursor_h = (base_line_h * 0.95).round() as i32;
                 let cursor_y = y_top + ((actual_rect_h - cursor_h) / 2).max(0);
-
                 let (cr, cg, cb) = (pfg_r, pfg_g, pfg_b);
 
-                // 计算光标对应的字节偏移量
-                // display_query 是实际显示的内容，需要考虑密码模式的星号
-                let cursor_char_pos = state.cursor_pos.min(display_query.chars().count());
-                let cursor_byte_offset = display_query.char_indices()
-                    .nth(cursor_char_pos)
-                    .map(|(b, _)| b)
-                    .unwrap_or_else(|| display_query.len());
-
-                // 加上 prompt 的字节长度，因为在渲染时 prompt 和 query 是拼在一起的
-                let target_byte_pos = prompt_prefix_len + cursor_byte_offset;
-
-                // 在 glyphs 中找到光标应在的 x 坐标
-                let mut cursor_x = left_padding; // 默认在行首
-                for glyph in prompt_run.glyphs.iter() {
-                    let phys = glyph.physical((0.0, prompt_run.line_y), scale);
-                    let glyph_end_x = phys.x + (glyph.w * scale).round() as i32 + left_padding;
-
-                    // 如果某个字形的结尾小于等于光标位置，光标就在它后面
-                    if glyph.end <= target_byte_pos {
-                        cursor_x = glyph_end_x;
-                    } else {
-                        // 因为 glyphs 是顺序排的，一旦超过了光标位置就可以跳出
-                        break;
-                    }
-                }
-
-                // 如果列表为空，或者没有命中任何 glyph，确保光标在 padding 处
-                if prompt_run.glyphs.is_empty() {
-                    cursor_x = left_padding;
-                }
-
-                fill_rect(pixels, stride, width, height, cursor_x, cursor_y, cursor_w, cursor_h, cr, cg, cb, 255);
-
-                // 返回光标的物理坐标
-                return Some((cursor_x, cursor_y));
+                let mut drawn_x = cursor_x - state.input_scroll;
+                if drawn_x < left_padding { drawn_x = left_padding; }
+                if drawn_x > width - cursor_w { drawn_x = width - cursor_w; }
+                fill_rect(pixels, stride, width, height, drawn_x, cursor_y, cursor_w, cursor_h, cr, cg, cb, 255);
+                return Some((drawn_x, cursor_y));
             }
         }
 
-        None // 没有画光标，返回 None
+        None
     }
 }
 

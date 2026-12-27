@@ -479,6 +479,22 @@ impl Renderer {
             }
         }
 
+        // preedit 期间不画光标条，但仍向 IME 报告组合串尾部位置
+        if !state.preedit.is_empty() {
+            if let Some(prompt_run) = runs.get(prompt_idx) {
+                let y_top = prompt_run.line_top.floor() as i32;
+                let cursor_h = (base_line_h * 0.95).round() as i32;
+                let cursor_y = y_top + ((actual_rect_h - cursor_h) / 2).max(0);
+                let content_w = if let Some(last) = prompt_run.glyphs.last() {
+                    let phys = last.physical((0.0, prompt_run.line_y), scale);
+                    phys.x + (last.w * scale).round() as i32 + left_padding
+                } else { left_padding };
+                let mut x = content_w - state.input_scroll;
+                if x < left_padding { x = left_padding; }
+                if x > width - 2 { x = width - 2; }
+                return Some((x, cursor_y));
+            }
+        }
         None
     }
 }

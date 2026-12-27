@@ -91,6 +91,7 @@ pub struct App {
     pub axis_accumulator: f64,
     pub cursor_x: i32,
     pub cursor_y: i32,
+    pub last_ime_rect: Option<(i32, i32, i32, i32)>,
 }
 
 pub fn run(items: Vec<String>, config: Config) -> io::Result<Option<(Vec<usize>, String)>> {
@@ -150,6 +151,7 @@ pub fn run(items: Vec<String>, config: Config) -> io::Result<Option<(Vec<usize>,
         axis_accumulator: 0.0,
         cursor_x: 0,
         cursor_y: 0,
+        last_ime_rect: None,
     };
 
     let surface = app.compositor.create_surface(&qh, ());
@@ -288,6 +290,7 @@ pub fn run(items: Vec<String>, config: Config) -> io::Result<Option<(Vec<usize>,
                         }
                         app.state.need_redraw = false;
                     }
+                    push_ime_cursor(&mut app);
                 }
             }
         }
@@ -389,15 +392,16 @@ impl Dispatch<ZwpTextInputV3, ()> for App {
                 if let Some(ti) = state.text_input.clone() {
                     ti.enable();
                     ti.set_content_type(ContentHint::None, ContentPurpose::Normal);
-                    update_ime_cursor(&ti, state);
                     ti.commit();
                 }
+                push_ime_cursor(state);
             }
             Event::Leave { .. } => {
                 if let Some(ti) = &state.text_input {
                     ti.disable();
                     ti.commit();
                 }
+                state.last_ime_rect = None;
                 state.state.clear_preedit();
             }
             Event::PreeditString { text, .. } => {
@@ -406,10 +410,6 @@ impl Dispatch<ZwpTextInputV3, ()> for App {
             Event::CommitString { text, .. } => {
                 if let Some(t) = text {
                     state.state.commit_str(&t);
-                }
-                if let Some(ti) = state.text_input.clone() {
-                    update_ime_cursor(&ti, state);
-                    ti.commit();
                 }
             }
             Event::Done { .. } => {}
@@ -496,6 +496,7 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for App {
                 }
 
                 state.state.need_redraw = false;
+                push_ime_cursor(state);
             }
             Event::Closed => { state.state.cancel(); }
             _ => {}
@@ -513,15 +514,16 @@ impl Dispatch<WlKeyboard, ()> for App {
                 if let Some(ti) = state.text_input.clone() {
                     ti.enable();
                     ti.set_content_type(ContentHint::None, ContentPurpose::Normal);
-                    update_ime_cursor(&ti, state);
                     ti.commit();
                 }
+                push_ime_cursor(state);
             }
             Event::Leave { .. } => {
                 if let Some(ti) = &state.text_input {
                     ti.disable();
                     ti.commit();
                 }
+                state.last_ime_rect = None;
                 state.state.clear_preedit();
             }
             Event::Modifiers { mods_depressed, .. } => {
@@ -719,17 +721,25 @@ impl Dispatch<WlPointer, ()> for App {
     }
 }
 
-fn update_ime_cursor(ti: &ZwpTextInputV3, app: &mut App) {
+fn push_ime_cursor(app: &mut App) {
+    let ti = match app.text_input.clone() { Some(t) => t, None => return };
     let scale = app.fractional_scale as f32 / 120.0;
     if scale <= 0.0 { return; }
 
     let logical_x = (app.cursor_x as f32 / scale).round() as i32;
-    let logical_y = (app.cursor_y as f32 / scale).round() as i32;
+    let mut logical_y = (app.cursor_y as f32 / scale).round() as i32;
 
     let font_size = app.config.font_size * scale;
     let base_h = app.renderer.measure_line_height(font_size, &app.config.font);
     let phys_line_h = (base_h * 1.15).ceil() as i32;
     let logical_h = (phys_line_h as f32 / scale).ceil() as i32;
 
-    ti.set_cursor_rectangle(logical_x, logical_y, 2, logical_h);
+    // 底部锚定：把矩形报在表面顶部，候选窗无论"放下方"还是"翻上方"都落在屏内
+    if app.config.anchor.is_bottom() { logical_y = 0; }
+
+    let rect = (logical_x, logical_y, 2, logical_h);
+    if app.last_ime_rect == Some(rect) { return; }   // 没变就不发，减少协议 churn
+    app.last_ime_rect = Some(rect);
+    ti.set_cursor_rectangle(rect.0, rect.1, rect.2, rect.3);
+    ti.commit();
 }

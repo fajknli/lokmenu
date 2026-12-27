@@ -47,6 +47,7 @@ cargo build --release
 | `-0, --null` | 多选结果以 NUL 分隔 | 关闭 |
 | `-P, --password` | 密码模式 (隐藏输入，不显示列表) | 关闭 |
 | `--no-history` | 禁用历史记录功能 (不读取/不写入缓存文件) | 关闭 |
+| `--no-confirm` | Enter 不自动确认高亮项：无标记/锁定时输出 query 原文 (单选下 Tab 锁定当前项) | 关闭 |
 | `--anchor <POS>` | 窗口位置: `top`, `top-left`, `top-center`, `top-right`, `bottom`, `bottom-left`, `bottom-center`, `bottom-right` | `top` |
 | `-b, --bg "<HEX>"` | 背景颜色 | `#141522` |
 | `--fg "<HEX>"` | 普通文字颜色 | `#D4DCF2` |
@@ -71,7 +72,7 @@ attention: "<foo>" some flag's value need ".
 | `Down` / `Ctrl+N` | 下移选中项 |
 | `Enter` | 确认选择并退出 (更新历史记录) |
 | `Esc` / `Ctrl+C` | 取消并退出 |
-| `Tab` | 标记/取消标记 (多选模式) |
+| `Tab` | 标记/取消标记 (多选模式)；锁定当前项 (`--no-confirm` 单选模式) |
 | `鼠标左键` | 选中并直接返回 |
 | `鼠标右键` | 标记/取消标记 (多选模式) |
 | `滚轮` | 滚动浏览列表 |
@@ -92,6 +93,23 @@ attention: "<foo>" some flag's value need ".
 | `Alt+F` | 光标右移一个单词 |
 | `Home` / `Ctrl+A` | 光标移至行首 |
 | `End` / `Ctrl+E` | 光标移至行尾 |
+
+## 确认模型
+
+lokmenu 有两种 Enter 行为，由 `--no-confirm` 开关控制：
+
+**默认模式**：光标停在某行时，Enter 直接返回该行内容。高亮行左条为红色，表示"会被返回"。
+
+**`--no-confirm` 模式**：Enter 只返回已确认的项。光标行左条为灰色，表示"仅光标，不会被返回"；按 Tab 锁定当前行，左条变红，Enter 才会返回它。未锁定任何行时，Enter 返回输入框原文。
+
+多选模式 (`-m`) 下，Enter 只返回 Tab 标记过的行；未标记任何行时返回输入框原文。
+
+| 模式 | 光标行颜色 | Enter 返回 |
+|---|---|---|
+| 默认 | 红 | 光标行 |
+| `--no-confirm` | 灰 (未锁定) / 红 (已锁定) | 锁定项 或 query |
+| `-m` | 灰 | 标记集 或 query |
+
 
 ## 退出码
 
